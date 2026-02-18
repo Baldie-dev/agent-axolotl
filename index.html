@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent Log</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #0f0f17;
+    --border: #1e1e2e;
+    --claude: #7ee8a2;
+    --tool: #f0a500;
+    --result: #6ab0f5;
+    --error: #ff5f6d;
+    --cycle: #c678dd;
+    --dim: #3d3d5c;
+    --text: #cdd6f4;
+    --muted: #585b70;
+    --glow-claude: rgba(126,232,162,0.15);
+    --glow-tool: rgba(240,165,0,0.15);
+    --glow-cycle: rgba(198,120,221,0.15);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    line-height: 1.7;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.08) 2px,
+      rgba(0,0,0,0.08) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(10,10,15,0.95);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .logo {
+    font-family: 'Syne', sans-serif;
+    font-weight: 800;
+    font-size: 15px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--claude);
+    text-shadow: 0 0 20px var(--glow-claude);
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    box-shadow: none;
+    transition: all 0.4s ease;
+    flex-shrink: 0;
+  }
+  .status-dot.live {
+    background: var(--claude);
+    box-shadow: 0 0 10px var(--claude);
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .stat {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+  }
+  .stat-label {
+    font-size: 9px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .stat-value {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  button {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 5px 12px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+  button:hover {
+    border-color: var(--claude);
+    color: var(--claude);
+    box-shadow: 0 0 8px var(--glow-claude);
+  }
+  button.active {
+    background: var(--glow-claude);
+    border-color: var(--claude);
+    color: var(--claude);
+  }
+
+  .filter-bar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 28px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .filter-label {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s;
+    letter-spacing: 0.05em;
+  }
+  .chip-dot { width: 6px; height: 6px; border-radius: 50%; }
+  .chip.claude-chip { border-color: rgba(126,232,162,0.3); color: var(--claude); }
+  .chip.claude-chip:hover, .chip.claude-chip.on { background: var(--glow-claude); border-color: var(--claude); }
+  .chip.tool-chip { border-color: rgba(240,165,0,0.3); color: var(--tool); }
+  .chip.tool-chip:hover, .chip.tool-chip.on { background: var(--glow-tool); border-color: var(--tool); }
+  .chip.result-chip { border-color: rgba(106,176,245,0.3); color: var(--result); }
+  .chip.result-chip:hover, .chip.result-chip.on { background: rgba(106,176,245,0.1); border-color: var(--result); }
+  .chip.cycle-chip { border-color: rgba(198,120,221,0.3); color: var(--cycle); }
+  .chip.cycle-chip:hover, .chip.cycle-chip.on { background: var(--glow-cycle); border-color: var(--cycle); }
+  .chip.error-chip { border-color: rgba(255,95,109,0.3); color: var(--error); }
+  .chip.error-chip:hover, .chip.error-chip.on { background: rgba(255,95,109,0.1); border-color: var(--error); }
+
+  .search-wrap {
+    margin-left: auto;
+    position: relative;
+  }
+  .search-wrap::before {
+    content: '⌕';
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted);
+    font-size: 14px;
+    pointer-events: none;
+  }
+  input[type="text"] {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 12px 5px 28px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    border-radius: 3px;
+    width: 220px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  input[type="text"]:focus {
+    border-color: var(--claude);
+  }
+  input[type="text"]::placeholder { color: var(--muted); }
+
+  main {
+    padding: 20px 28px;
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 80px 20px;
+    color: var(--muted);
+  }
+  .empty-state .big { font-size: 40px; margin-bottom: 16px; }
+  .empty-state p { font-size: 12px; letter-spacing: 0.05em; }
+
+  .log-entry {
+    display: flex;
+    gap: 16px;
+    padding: 10px 16px;
+    margin-bottom: 2px;
+    border-radius: 4px;
+    border-left: 2px solid transparent;
+    transition: background 0.15s;
+    animation: fadeIn 0.3s ease;
+  }
+  .log-entry:hover { background: rgba(255,255,255,0.02); }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateX(-6px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  .entry-time {
+    color: var(--dim);
+    font-size: 11px;
+    white-space: nowrap;
+    padding-top: 1px;
+    min-width: 56px;
+  }
+
+  .entry-tag {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    min-width: 58px;
+    padding-top: 1px;
+  }
+
+  .entry-body {
+    flex: 1;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text);
+    font-size: 12.5px;
+  }
+
+  /* Entry types */
+  .entry-claude { border-left-color: var(--claude); }
+  .entry-claude .entry-tag { color: var(--claude); }
+  .entry-claude:hover { background: var(--glow-claude); }
+
+  .entry-tool { border-left-color: var(--tool); }
+  .entry-tool .entry-tag { color: var(--tool); }
+  .entry-tool:hover { background: var(--glow-tool); }
+  .entry-tool .entry-body { color: #e0c080; font-size: 12px; }
+
+  .entry-result { border-left-color: var(--result); }
+  .entry-result .entry-tag { color: var(--result); }
+  .entry-result .entry-body { color: #a0b8d8; font-size: 12px; }
+
+  .entry-cycle {
+    border-left-color: var(--cycle);
+    background: rgba(198,120,221,0.04);
+    margin: 18px 0 6px;
+    border-radius: 4px;
+  }
+  .entry-cycle .entry-tag { color: var(--cycle); }
+  .entry-cycle .entry-body {
+    font-family: 'Syne', sans-serif;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--cycle);
+    letter-spacing: 0.05em;
+  }
+
+  .entry-error { border-left-color: var(--error); }
+  .entry-error .entry-tag { color: var(--error); }
+  .entry-error .entry-body { color: #ff8a94; }
+
+  .entry-raw .entry-tag { color: var(--muted); }
+  .entry-raw .entry-body { color: var(--muted); font-size: 11px; }
+
+  /* Collapsible tool/result blocks */
+  .entry-tool .entry-body,
+  .entry-result .entry-body {
+    cursor: pointer;
+  }
+  .collapsed .entry-body {
+    max-height: 1.8em;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    opacity: 0.7;
+  }
+  .collapsed .entry-body::after {
+    content: ' ···';
+    color: var(--muted);
+  }
+
+  .jump-bottom {
+    position: fixed;
+    bottom: 24px;
+    right: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 8px 14px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.2s;
+    z-index: 50;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .jump-bottom.visible {
+    opacity: 1;
+    pointer-events: all;
+  }
+  .jump-bottom:hover {
+    border-color: var(--claude);
+    color: var(--claude);
+    box-shadow: 0 0 12px var(--glow-claude);
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <div class="status-dot" id="statusDot"></div>
+    <span class="logo">Agent Log</span>
+  </div>
+  <div class="header-right">
+    <div class="stat">
+      <span class="stat-label">Lines</span>
+      <span class="stat-value" id="statLines">0</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">Cycles</span>
+      <span class="stat-value" id="statCycles">0</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">Updated</span>
+      <span class="stat-value" id="statTime">—</span>
+    </div>
+    <div class="controls">
+      <button id="btnAuto" class="active" onclick="toggleAuto()">● Live</button>
+      <button onclick="loadLog()">↺ Refresh</button>
+    </div>
+  </div>
+</header>
+
+<div class="filter-bar">
+  <span class="filter-label">Show</span>
+  <span class="chip claude-chip on" data-type="claude" onclick="toggleFilter(this)">
+    <span class="chip-dot" style="background:var(--claude)"></span>Claude
+  </span>
+  <span class="chip tool-chip on" data-type="tool" onclick="toggleFilter(this)">
+    <span class="chip-dot" style="background:var(--tool)"></span>Tool
+  </span>
+  <span class="chip result-chip on" data-type="result" onclick="toggleFilter(this)">
+    <span class="chip-dot" style="background:var(--result)"></span>Result
+  </span>
+  <span class="chip cycle-chip on" data-type="cycle" onclick="toggleFilter(this)">
+    <span class="chip-dot" style="background:var(--cycle)"></span>Cycle
+  </span>
+  <span class="chip error-chip on" data-type="error" onclick="toggleFilter(this)">
+    <span class="chip-dot" style="background:var(--error)"></span>Error
+  </span>
+  <div class="search-wrap">
+    <input type="text" id="searchBox" placeholder="Search logs..." oninput="applyFilters()">
+  </div>
+</div>
+
+<main>
+  <div id="logContainer">
+    <div class="empty-state">
+      <div class="big">◌</div>
+      <p>Waiting for log data…</p>
+      <p style="margin-top:8px;font-size:11px;">Run: <span style="color:var(--claude)">python3 agent.py > log</span></p>
+    </div>
+  </div>
+</main>
+
+<button class="jump-bottom" id="jumpBtn" onclick="scrollToBottom()">↓ Jump to bottom</button>
+
+<script>
+const LOG_FILE = 'log';
+const POLL_INTERVAL = 3000;
+
+let autoScroll = true;
+let autoRefresh = true;
+let pollTimer = null;
+let lastContent = '';
+let activeFilters = new Set(['claude', 'tool', 'result', 'cycle', 'error']);
+let allEntries = [];
+
+// ── Parsing ──────────────────────────────────────────────────────────────────
+
+function parseLines(text) {
+  const lines = text.split('\n');
+  const entries = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    // Cycle separator: lines of = with [Cycle N] header
+    if (/^={20,}/.test(line) || /^\[Cycle \d+\]/.test(line)) {
+      const cycleMatch = lines.slice(i, i+4).join('\n').match(/\[Cycle (\d+)\]\s*([\d\-: ]+)/);
+      const num = cycleMatch ? cycleMatch[1] : '?';
+      const ts  = cycleMatch ? cycleMatch[2].trim() : '';
+      entries.push({ type: 'cycle', tag: 'CYCLE', body: `Cycle #${num}   ${ts}`, time: ts });
+      // skip until end of separator block
+      while (i < lines.length && (lines[i].startsWith('=') || lines[i].startsWith('[Cycle'))) i++;
+      continue;
+    }
+
+    // [Claude] prefix
+    if (line.startsWith('[Claude]')) {
+      const body = [line.replace('[Claude]', '').trim()];
+      i++;
+      while (i < lines.length && lines[i] && !startsWithTag(lines[i])) {
+        body.push(lines[i]);
+        i++;
+      }
+      entries.push({ type: 'claude', tag: 'CLAUDE', body: body.join('\n'), time: '' });
+      continue;
+    }
+
+    // [Tool] prefix
+    if (line.startsWith('[Tool]')) {
+      const body = [line.replace('[Tool]', '').trim()];
+      i++;
+      while (i < lines.length && lines[i] && !startsWithTag(lines[i])) {
+        body.push(lines[i]);
+        i++;
+      }
+      entries.push({ type: 'tool', tag: 'TOOL', body: body.join('\n'), time: '' });
+      continue;
+    }
+
+    // [Result] prefix
+    if (line.startsWith('[Result]')) {
+      const body = [line.replace('[Result]', '').trim()];
+      i++;
+      while (i < lines.length && lines[i] && !startsWithTag(lines[i])) {
+        body.push(lines[i]);
+        i++;
+      }
+      entries.push({ type: 'result', tag: 'RESULT', body: body.join('\n'), time: '' });
+      continue;
+    }
+
+    // [Error] prefix
+    if (line.startsWith('[Error]')) {
+      entries.push({ type: 'error', tag: 'ERROR', body: line.replace('[Error]', '').trim(), time: '' });
+      i++;
+      continue;
+    }
+
+    // [Cycle N complete] lines
+    if (/\[Cycle \d+ complete\]/.test(line)) {
+      const sleepMatch = line.match(/Sleeping (\d+)s/);
+      entries.push({ type: 'cycle', tag: 'SLEEP', body: line.replace(/^\[.*?\]\s*/, ''), time: '' });
+      i++;
+      continue;
+    }
+
+    // Raw / unrecognized
+    entries.push({ type: 'raw', tag: '···', body: line, time: '' });
+    i++;
+  }
+  return entries;
+}
+
+function startsWithTag(line) {
+  return /^\[Claude\]|\[Tool\]|\[Result\]|\[Error\]|\[Cycle/.test(line) || /^={20,}/.test(line);
+}
+
+// ── Rendering ─────────────────────────────────────────────────────────────────
+
+function renderEntries(entries) {
+  const container = document.getElementById('logContainer');
+  const search = document.getElementById('searchBox').value.toLowerCase();
+  const wasAtBottom = isAtBottom();
+
+  const filtered = entries.filter(e => {
+    const typeOk = activeFilters.has(e.type) || e.type === 'raw';
+    const searchOk = !search || e.body.toLowerCase().includes(search) || e.tag.toLowerCase().includes(search);
+    return typeOk && searchOk;
+  });
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="empty-state"><div class="big">◌</div><p>No matching entries</p></div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  filtered.forEach(e => {
+    const div = document.createElement('div');
+    div.className = `log-entry entry-${e.type}`;
+    //if (e.type === 'tool' || e.type === 'result') {
+    //  div.classList.add('collapsed');
+    //  div.addEventListener('click', () => div.classList.toggle('collapsed'));
+    //}
+
+    const timeEl = document.createElement('span');
+    timeEl.className = 'entry-time';
+    timeEl.textContent = e.time || '';
+
+    const tagEl = document.createElement('span');
+    tagEl.className = 'entry-tag';
+    tagEl.textContent = e.tag;
+
+    const bodyEl = document.createElement('span');
+    bodyEl.className = 'entry-body';
+
+    if (search) {
+      bodyEl.innerHTML = escapeHtml(e.body).replace(
+        new RegExp(`(${escapeRegex(search)})`, 'gi'),
+        '<mark style="background:rgba(126,232,162,0.25);color:var(--claude);border-radius:2px">$1</mark>'
+      );
+    } else {
+      bodyEl.textContent = e.body;
+    }
+
+    div.appendChild(timeEl);
+    div.appendChild(tagEl);
+    div.appendChild(bodyEl);
+    frag.appendChild(div);
+  });
+
+  container.innerHTML = '';
+  container.appendChild(frag);
+
+  if (wasAtBottom || autoScroll) scrollToBottom();
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+
+function updateStats(entries, text) {
+  document.getElementById('statLines').textContent = text.split('\n').length.toLocaleString();
+  document.getElementById('statCycles').textContent = entries.filter(e => e.tag === 'CYCLE').length;
+  document.getElementById('statTime').textContent = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+}
+
+// ── Loading ───────────────────────────────────────────────────────────────────
+
+async function loadLog() {
+  try {
+    const res = await fetch(LOG_FILE + '?t=' + Date.now());
+    if (!res.ok) throw new Error('not found');
+    const text = await res.text();
+
+    document.getElementById('statusDot').classList.add('live');
+
+    if (text === lastContent) return;
+    lastContent = text;
+
+    allEntries = parseLines(text);
+    updateStats(allEntries, text);
+    renderEntries(allEntries);
+  } catch(e) {
+    document.getElementById('statusDot').classList.remove('live');
+  }
+}
+
+// ── Filters & Search ──────────────────────────────────────────────────────────
+
+function toggleFilter(chip) {
+  const type = chip.dataset.type;
+  if (activeFilters.has(type)) {
+    activeFilters.delete(type);
+    chip.classList.remove('on');
+  } else {
+    activeFilters.add(type);
+    chip.classList.add('on');
+  }
+  renderEntries(allEntries);
+}
+
+function applyFilters() {
+  renderEntries(allEntries);
+}
+
+// ── Auto-refresh ──────────────────────────────────────────────────────────────
+
+function toggleAuto() {
+  autoRefresh = !autoRefresh;
+  const btn = document.getElementById('btnAuto');
+  if (autoRefresh) {
+    btn.textContent = '● Live';
+    btn.classList.add('active');
+    startPolling();
+  } else {
+    btn.textContent = '○ Paused';
+    btn.classList.remove('active');
+    clearInterval(pollTimer);
+  }
+}
+
+function startPolling() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(loadLog, POLL_INTERVAL);
+}
+
+// ── Scroll ────────────────────────────────────────────────────────────────────
+
+function isAtBottom() {
+  return window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
+}
+
+function scrollToBottom() {
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+}
+
+window.addEventListener('scroll', () => {
+  const btn = document.getElementById('jumpBtn');
+  btn.classList.toggle('visible', !isAtBottom() && allEntries.length > 0);
+  // disable auto-scroll if user scrolls up
+  autoScroll = isAtBottom();
+});
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+
+loadLog();
+startPolling();
+</script>
+</body>
+</html>
