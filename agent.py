@@ -342,7 +342,9 @@ def run_agent_turn_deepseek(client, messages):
             for tc in message.tool_calls:
                 tool_name = tc.function.name
                 try:
+                    print(f"[Debug] Raw tool input: {tc.function.arguments}")
                     tool_input = json.loads(tc.function.arguments)
+                    print(f"[Debug] Parsed tool input: {tool_input}")
                 except json.JSONDecodeError:
                     tool_input = {}
 
