@@ -8,12 +8,15 @@ if [ -f "venv/bin/activate" ]; then
   source venv/bin/activate
 fi
 
+# Install requirements.txt
+pip install -r requirements.txt
+
 echo "Starting HTTP server on port 8080..."
 python3 -m http.server 8080 &
 HTTP_PID=$!
 
 echo "Starting agent..."
-python3 agent.py >> log 2>&1 &
+python3 agent.py >> log_axol 2>&1 &
 AGENT_PID=$!
 
 echo "Agent PID: $AGENT_PID"

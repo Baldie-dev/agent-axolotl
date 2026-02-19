@@ -429,7 +429,7 @@
 <button class="jump-bottom" id="jumpBtn" onclick="scrollToBottom()">↓ Jump to bottom</button>
 
 <script>
-const LOG_FILE = 'log';
+const LOG_FILE = 'log_axol';
 const POLL_INTERVAL = 3000;
 
 let autoScroll = true;
@@ -545,10 +545,6 @@ function renderEntries(entries) {
   filtered.forEach(e => {
     const div = document.createElement('div');
     div.className = `log-entry entry-${e.type}`;
-    //if (e.type === 'tool' || e.type === 'result') {
-    //  div.classList.add('collapsed');
-    //  div.addEventListener('click', () => div.classList.toggle('collapsed'));
-    //}
 
     const timeEl = document.createElement('span');
     timeEl.className = 'entry-time';
