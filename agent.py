@@ -3,21 +3,25 @@ import functools, builtins
 import os
 import subprocess
 import json
-import anthropic
 from datetime import datetime
 from pathlib import Path
 
 _orig_print = builtins.print
 builtins.print = functools.partial(_orig_print, flush=True)
-AI_MODEL = "claude-haiku-4-5"
 
+AI_PROVIDER = os.environ.get("AI_PROVIDER", "anthropic").lower()
 
-# Paths
+if AI_PROVIDER == "deepseek":
+    from openai import OpenAI as DeepSeekClient
+    AI_MODEL = os.environ.get("AI_MODEL", "deepseek-chat")  # or "deepseek-reasoner"
+else:
+    import anthropic
+    AI_MODEL = os.environ.get("AI_MODEL", "claude-haiku-4-5")
+
 BASE_DIR = Path(__file__).parent
 SYSTEM_PROMPT_FILE = BASE_DIR / "system_prompt.md"
 MEMORY_FILE = BASE_DIR / "memory.md"
 
-# Tools Claude can use
 TOOLS = [
     {
         "name": "execute_command",
@@ -147,6 +151,26 @@ TOOLS = [
 ]
 
 
+def tools_for_anthropic():
+    """Return tools in Anthropic format (same as TOOLS list as-is)."""
+    return TOOLS
+
+
+def tools_for_openai():
+    """Convert TOOLS to OpenAI/DeepSeek function-calling format."""
+    converted = []
+    for tool in TOOLS:
+        converted.append({
+            "type": "function",
+            "function": {
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["input_schema"],
+            }
+        })
+    return converted
+
+
 def execute_command(command: str, timeout: int = 30) -> str:
     try:
         result = subprocess.run(
@@ -242,7 +266,7 @@ Agent base directory: {BASE_DIR}
 """
 
 
-def run_agent_turn(client, messages):
+def run_agent_turn_anthropic(client, messages):
     system_prompt = load_system_prompt()
 
     while True:
@@ -250,11 +274,10 @@ def run_agent_turn(client, messages):
             model=AI_MODEL,
             max_tokens=4096,
             system=system_prompt,
-            tools=TOOLS,
+            tools=tools_for_anthropic(),
             messages=messages
         )
 
-        # Print any text output
         for block in response.content:
             if hasattr(block, 'text') and block.text:
                 print(f"[Claude] {block.text}")
@@ -284,11 +307,90 @@ def run_agent_turn(client, messages):
     return messages
 
 
-def autonomous_loop(sleep_seconds: int = 60):
-    client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+def run_agent_turn_deepseek(client, messages):
+    system_prompt = load_system_prompt()
+
+    # Prepend system message if not already present
+    full_messages = [{"role": "system", "content": system_prompt}] + messages
+
+    while True:
+        response = client.chat.completions.create(
+            model=AI_MODEL,
+            max_tokens=4096,
+            tools=tools_for_openai(),
+            tool_choice="auto",
+            messages=full_messages,
+        )
+
+        message = response.choices[0].message
+
+        # Print assistant text
+        if message.content:
+            print(f"[DeepSeek] {message.content}")
+
+        finish_reason = response.choices[0].finish_reason
+
+        if finish_reason == "stop" or not message.tool_calls:
+            # Final response — append assistant message and break
+            full_messages.append({"role": "assistant", "content": message.content or ""})
+            break
+
+        if finish_reason == "tool_calls" or message.tool_calls:
+            # Append the assistant message with tool_calls intact
+            full_messages.append(message)
+
+            for tc in message.tool_calls:
+                tool_name = tc.function.name
+                try:
+                    tool_input = json.loads(tc.function.arguments)
+                except json.JSONDecodeError:
+                    tool_input = {}
+
+                print(f"\n[Tool] {tool_name}({json.dumps(tool_input, indent=2)})")
+                result = handle_tool_call(tool_name, tool_input)
+                print(f"[Result] {result[:500]}{'...' if len(result) > 500 else ''}\n")
+
+                # Each tool result must be a separate message with role "tool"
+                full_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": result,
+                })
+        else:
+            break
+
+    # Return only the non-system portion so callers get consistent messages
+    return full_messages[1:]
+
+
+def run_agent_turn(client, messages):
+    if AI_PROVIDER == "deepseek":
+        return run_agent_turn_deepseek(client, messages)
+    else:
+        return run_agent_turn_anthropic(client, messages)
+
+
+def make_client():
+    if AI_PROVIDER == "deepseek":
+        api_key = os.environ.get("DEEPSEEK_API_KEY")
+        if not api_key:
+            raise ValueError("DEEPSEEK_API_KEY environment variable not set")
+        return DeepSeekClient(
+            api_key=api_key,
+            base_url="https://api.deepseek.com",
+        )
+    else:
+        api_key = os.environ.get("ANTHROPIC_API_KEY")
+        if not api_key:
+            raise ValueError("ANTHROPIC_API_KEY environment variable not set")
+        return anthropic.Anthropic(api_key=api_key)
+
+
+def autonomous_loop(sleep_seconds = 60):
+    client = make_client()
 
     print("=" * 60)
-    print("Autonomous AI Agent — Running freely")
+    print(f"Autonomous AI Agent — Provider: {AI_PROVIDER.upper()} | Model: {AI_MODEL}")
     print(f"Cycle interval: {sleep_seconds}s | Press Ctrl+C to stop")
     print("=" * 60)
 
@@ -311,10 +413,8 @@ def autonomous_loop(sleep_seconds: int = 60):
 
         try:
             run_agent_turn(client, messages)
-        except anthropic.APIError as e:
-            print(f"[Error] API error: {e}")
         except Exception as e:
-            print(f"[Error] Unexpected error: {e}")
+            print(f"[Error] {type(e).__name__}: {e}")
 
         print(f"\n[Cycle {cycle} complete] Sleeping {sleep_seconds}s...\n")
 
@@ -325,16 +425,13 @@ def autonomous_loop(sleep_seconds: int = 60):
             print("\n[Agent stopped by user]")
             break
 
-
 if __name__ == "__main__":
     import sys
     import time
 
     if len(sys.argv) > 1:
-        # Manual one-shot mode: python agent.py "do something"
-        client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        client = make_client()
         messages = [{"role": "user", "content": " ".join(sys.argv[1:])}]
         run_agent_turn(client, messages)
     else:
-        # Fully autonomous — adjust sleep interval as desired
         autonomous_loop(sleep_seconds=60)
